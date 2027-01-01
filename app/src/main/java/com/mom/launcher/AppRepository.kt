@@ -6,7 +6,9 @@ import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import android.widget.Toast
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -14,7 +16,8 @@ import java.text.Collator
 
 data class LauncherApp(
     val packageName: String,
-    val label: String
+    val label: String,
+    val isSystemApp: Boolean = false
 )
 
 data class FreezerApp(
@@ -27,11 +30,34 @@ data class FreezerApp(
 
 object AppRepository {
     const val SELF_PACKAGE = "com.mom.launcher"
+    const val ADB_DEVICE_OWNER_CMD =
+        "adb shell dpm set-device-owner com.mom.launcher/.MyDeviceAdminReceiver"
 
     fun isDeviceOwner(context: Context): Boolean {
         return try {
             val dpm = context.getSystemService(Context.DEVICE_POLICY_SERVICE) as? DevicePolicyManager
             dpm?.isDeviceOwnerApp(context.packageName) == true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isDefaultHomeApp(context: Context): Boolean {
+        return try {
+            val intent = Intent(Intent.ACTION_MAIN).apply {
+                addCategory(Intent.CATEGORY_HOME)
+            }
+            val pm = context.packageManager
+            val resolveInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.resolveActivity(
+                    intent,
+                    PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_DEFAULT_ONLY.toLong())
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                pm.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
+            }
+            resolveInfo?.activityInfo?.packageName == context.packageName
         } catch (_: Throwable) {
             false
         }
@@ -68,7 +94,9 @@ object AppRepository {
             } catch (_: Throwable) {
                 pkg
             }
-            result.add(LauncherApp(packageName = pkg, label = label))
+            val appFlags = info.activityInfo?.applicationInfo?.flags ?: 0
+            val isSystemApp = (appFlags and ApplicationInfo.FLAG_SYSTEM) != 0
+            result.add(LauncherApp(packageName = pkg, label = label, isSystemApp = isSystemApp))
         }
 
         result.sortWith { a, b -> collator.compare(a.label, b.label) }
@@ -178,6 +206,52 @@ object AppRepository {
             context.startActivity(launchIntent)
         } catch (_: Throwable) {
             Toast.makeText(context, "حدث خطأ أثناء فتح التطبيق", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openAppInfo(context: Context, packageName: String) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", packageName, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "تعذر فتح معلومات التطبيق", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openHomeSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_HOME_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            openSystemSettings(context)
+        }
+    }
+
+    fun openWallpaperPicker(context: Context) {
+        try {
+            val picker = Intent(Intent.ACTION_SET_WALLPAPER)
+            val chooser = Intent.createChooser(picker, "تغيير خلفية الهاتف").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "تعذر فتح منتقي الخلفية", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun openSystemSettings(context: Context) {
+        try {
+            val intent = Intent(Settings.ACTION_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+            Toast.makeText(context, "تعذر فتح إعدادات الهاتف", Toast.LENGTH_SHORT).show()
         }
     }
 }

@@ -1,5 +1,8 @@
 package com.mom.launcher.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
@@ -27,8 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.Warning
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -61,12 +62,12 @@ import com.mom.launcher.AppRepository
 import com.mom.launcher.FreezerApp
 import com.mom.launcher.RiskLevel
 import com.mom.launcher.ui.components.AppIcon
+import com.mom.launcher.ui.components.RiskWarningDialog
 
 private enum class FreezerFilter(val label: String) {
     ALL("الكل"),
-    FROZEN("مجمدة"),
-    USER("تطبيقاتي"),
-    SYSTEM("النظام")
+    ACTIVE("شغالة"),
+    FROZEN("مجمدة")
 }
 
 private val ColorGreen = Color(0xFF22C55E)
@@ -98,9 +99,8 @@ fun FreezerScreen(
         apps.filter { app ->
             val matchesFilter = when (selectedFilter) {
                 FreezerFilter.ALL -> true
+                FreezerFilter.ACTIVE -> !app.isFrozen
                 FreezerFilter.FROZEN -> app.isFrozen
-                FreezerFilter.USER -> !app.isSystemApp
-                FreezerFilter.SYSTEM -> app.isSystemApp
             }
             val matchesQuery = query.isEmpty() ||
                 app.label.lowercase().contains(query) ||
@@ -162,15 +162,26 @@ fun FreezerScreen(
             }
         }
 
-        // Device Owner status card
+        // Device Owner status banner
         DeviceOwnerStatusBanner(
             isDeviceOwner = isDeviceOwner,
+            onCopyAdb = {
+                try {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(
+                        ClipData.newPlainText("ADB Command", AppRepository.ADB_DEVICE_OWNER_CMD)
+                    )
+                    Toast.makeText(context, "تم نسخ أمر ADB", Toast.LENGTH_SHORT).show()
+                } catch (_: Throwable) {
+                    Toast.makeText(context, "تعذر النسخ", Toast.LENGTH_SHORT).show()
+                }
+            },
             modifier = Modifier.padding(horizontal = 16.dp)
         )
 
         Spacer(modifier = Modifier.height(10.dp))
 
-        // Fast search bar
+        // Search bar
         OutlinedTextField(
             value = searchQuery,
             onValueChange = { searchQuery = it },
@@ -211,7 +222,7 @@ fun FreezerScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Filter chips
+        // Filter tabs: الكل / شغالة / مجمدة
         LazyRow(
             contentPadding = PaddingValues(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -219,9 +230,8 @@ fun FreezerScreen(
             items(FreezerFilter.entries) { filter ->
                 val count = when (filter) {
                     FreezerFilter.ALL -> apps.size
+                    FreezerFilter.ACTIVE -> apps.count { !it.isFrozen }
                     FreezerFilter.FROZEN -> apps.count { it.isFrozen }
-                    FreezerFilter.USER -> apps.count { !it.isSystemApp }
-                    FreezerFilter.SYSTEM -> apps.count { it.isSystemApp }
                 }
                 FilterChip(
                     selected = selectedFilter == filter,
@@ -294,75 +304,16 @@ fun FreezerScreen(
 
     val riskDialogApp = pendingRiskApp
     if (riskDialogApp != null) {
-        val isCritical = riskDialogApp.risk.level == RiskLevel.CRITICAL
-        AlertDialog(
-            onDismissRequest = { pendingRiskApp = null },
-            containerColor = MaterialTheme.colorScheme.surface,
-            icon = {
-                Icon(
-                    imageVector = Icons.Rounded.Warning,
-                    contentDescription = null,
-                    tint = if (isCritical) ColorRed else ColorAmber,
-                    modifier = Modifier.size(32.dp)
-                )
+        RiskWarningDialog(
+            appLabel = riskDialogApp.label,
+            packageName = riskDialogApp.packageName,
+            risk = riskDialogApp.risk,
+            onConfirmFreeze = {
+                val target = riskDialogApp
+                pendingRiskApp = null
+                applyFreezeChange(target, freeze = true)
             },
-            title = {
-                Text(
-                    text = riskDialogApp.risk.title,
-                    color = if (isCritical) ColorRed else ColorAmber,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp
-                )
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = riskDialogApp.label,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = riskDialogApp.packageName,
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = riskDialogApp.risk.message,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        val target = riskDialogApp
-                        pendingRiskApp = null
-                        applyFreezeChange(target, freeze = true)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = ColorRed,
-                        contentColor = Color.White
-                    ),
-                    shape = RoundedCornerShape(10.dp)
-                ) {
-                    Text(
-                        text = "جمدو على مسؤوليتي",
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { pendingRiskApp = null }) {
-                    Text(
-                        text = "إلغاء",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                }
-            }
+            onDismiss = { pendingRiskApp = null }
         )
     }
 }
@@ -370,6 +321,7 @@ fun FreezerScreen(
 @Composable
 private fun DeviceOwnerStatusBanner(
     isDeviceOwner: Boolean,
+    onCopyAdb: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val bgColor = if (isDeviceOwner) ColorGreenBg else ColorRedBg
@@ -384,19 +336,37 @@ private fun DeviceOwnerStatusBanner(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Text(
-                text = if (isDeviceOwner) {
-                    "Device Owner: مفعل ✅"
-                } else {
-                    "Device Owner: غير مفعل ❌ (خاص ADB)"
-                },
-                color = fgColor,
-                fontWeight = FontWeight.Bold,
-                fontSize = 14.sp
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = if (isDeviceOwner) {
+                        "Device Owner: مفعل ✅"
+                    } else {
+                        "Device Owner: غير مفعل ❌"
+                    },
+                    color = fgColor,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                )
+                if (!isDeviceOwner) {
+                    TextButton(
+                        onClick = onCopyAdb,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text(
+                            text = "📋 نسخ أمر ADB",
+                            color = Color.White,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
             if (!isDeviceOwner) {
                 Text(
-                    text = "adb shell dpm set-device-owner com.mom.launcher/.MyDeviceAdminReceiver",
+                    text = AppRepository.ADB_DEVICE_OWNER_CMD,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     fontSize = 11.sp
                 )
