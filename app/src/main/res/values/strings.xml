@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">خفيف لانشر</string>
+    <string name="device_admin_description">إدارة وتجميد التطبيقات لتسريع الهاتف والحفاظ على البطارية</string>
+</resources>
